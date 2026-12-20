@@ -1,12 +1,12 @@
 # Faz o GitHub Linguist reconhecer Go como linguagem principal do repositório
-frontend/* linguist-vendored=true
-frontend/src/* linguist-vendored=true
-frontend/wailsjs/* linguist-generated=true
-frontend/wailsjs/go/* linguist-generated=true
-frontend/wailsjs/go/main/* linguist-generated=true
-frontend/wailsjs/runtime/* linguist-generated=true
-build/* linguist-vendored=true
-build/windows/installer/* linguist-vendored=true
-android/* linguist-vendored=true
-android/app/* linguist-vendored=true
-android/app/src/main/java/online/aiuta/chafy/* linguist-vendored=true
+*.js linguist-vendored=true
+*.css linguist-vendored=true
+*.html linguist-vendored=true
+*.ts linguist-vendored=true
+*.kt linguist-vendored=true
+*.kts linguist-vendored=true
+*.nsi linguist-vendored=true
+*.nsh linguist-vendored=true
+frontend/** linguist-vendored=true
+build/** linguist-vendored=true
+android/** linguist-vendored=true

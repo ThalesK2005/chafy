@@ -1,6 +1,6 @@
 # Chafy
 
-Player desktop em Wails para ouvir música, acompanhar letras sincronizadas, gerenciar playlists com sincronização gratuita, baixar faixas para uso offline e participar de sessões Jam em tempo real.
+Player para **Windows** (Go + Wails) e **Android** (APK) para ouvir música, acompanhar letras sincronizadas, gerenciar playlists locais com sincronização gratuita, baixar faixas para uso offline e participar de sessões Jam em tempo real.
 
 ---
 
@@ -32,10 +32,19 @@ Player desktop em Wails para ouvir música, acompanhar letras sincronizadas, ger
 
 ## Como instalar e usar
 
+### Windows (64-bit)
+
 1. Baixe o arquivo `Chafy-v1.0.0-windows-amd64.zip` na aba **Releases** do repositório.
 2. Extraia o conteúdo para uma pasta dedicada (evite rodar direto de dentro do ZIP).
 3. Abra `chafy.exe`.
 4. Na tela inicial, entre com sua conta, cadastre um novo usuário ou clique em **Continuar sem login.**
+
+### Android (7.0 ou superior)
+
+1. Baixe o arquivo `Chafy-v1.0.0-android.apk` na aba **Releases** do repositório pelo celular.
+2. Abra o arquivo baixado e permita a instalação de apps de fontes desconhecidas se o Android solicitar.
+3. Abra o **Chafy**, entre com sua conta local ou clique em **Continuar sem login.**
+4. Todas as playlists, histórico, descobertas e músicas offline ficam salvas **localmente no celular**, com reprodução em segundo plano e controles na notificação.
 
 ---
 

@@ -190,6 +190,7 @@ func (a *App) startup(ctx context.Context) {
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
+	a.initLocalLibrarySchema()
 }
 
 func (a *App) shutdown(ctx context.Context) {
@@ -986,6 +987,17 @@ func (a *App) GetStreamURL(trackID, streamPath string) (string, error) {
 	trackID = strings.TrimSpace(trackID)
 	streamPath = strings.TrimSpace(streamPath)
 
+	if strings.HasPrefix(streamPath, chafyLazyPrefix) {
+		resolvedID, resolvedStream, err := a.resolveLazyStream(streamPath)
+		if err != nil {
+			return "", err
+		}
+		if resolvedID != "" {
+			trackID = resolvedID
+		}
+		streamPath = resolvedStream
+	}
+
 	if a.db != nil && a.localPort > 0 && trackID != "" {
 		var fileName string
 		err := a.db.QueryRow("SELECT file_name FROM offline_tracks WHERE track_id = ?", trackID).Scan(&fileName)
@@ -1026,192 +1038,6 @@ func (a *App) GetLyrics(title, artist string) (*Lyrics, error) {
 		return &Lyrics{}, err
 	}
 	return &res, nil
-}
-
-// --- Playlists (AuraHiFi) ---
-
-func (a *App) ListPlaylists() ([]Playlist, error) {
-	data, err := a.apiRequest(http.MethodGet, "/api/playlists", nil)
-	if err != nil {
-		return nil, err
-	}
-	var payload struct {
-		Playlists []struct {
-			ID         int64  `json:"id"`
-			Name       string `json:"name"`
-			Source     string `json:"source"`
-			Cover      string `json:"cover"`
-			TrackCount int    `json:"track_count"`
-		} `json:"playlists"`
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil, err
-	}
-
-	baseURL := a.GetServerURL()
-	list := make([]Playlist, 0, len(payload.Playlists))
-	for _, p := range payload.Playlists {
-		list = append(list, Playlist{
-			ID:         p.ID,
-			Name:       p.Name,
-			Source:     p.Source,
-			Cover:      resolveAbsoluteURL(baseURL, p.Cover),
-			TrackCount: p.TrackCount,
-		})
-	}
-	return list, nil
-}
-
-func (a *App) CreatePlaylist(name string) (*Playlist, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, errors.New("digite um nome para a playlist")
-	}
-	data, err := a.apiRequest(http.MethodPost, "/api/playlists", map[string]string{"name": name})
-	if err != nil {
-		return nil, err
-	}
-	var raw struct {
-		ID         int64  `json:"id"`
-		Name       string `json:"name"`
-		Source     string `json:"source"`
-		Cover      string `json:"cover"`
-		TrackCount int    `json:"track_count"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return nil, err
-	}
-	return &Playlist{
-		ID:         raw.ID,
-		Name:       raw.Name,
-		Source:     raw.Source,
-		Cover:      resolveAbsoluteURL(a.GetServerURL(), raw.Cover),
-		TrackCount: raw.TrackCount,
-	}, nil
-}
-
-func (a *App) DeletePlaylist(playlistID int64) error {
-	_, err := a.apiRequest(http.MethodDelete, fmt.Sprintf("/api/playlists/%d", playlistID), nil)
-	return err
-}
-
-func (a *App) GetPlaylist(playlistID int64) (*PlaylistDetail, error) {
-	data, err := a.apiRequest(http.MethodGet, fmt.Sprintf("/api/playlists/%d", playlistID), nil)
-	if err != nil {
-		return nil, err
-	}
-	var payload struct {
-		Playlist struct {
-			ID     int64  `json:"id"`
-			Name   string `json:"name"`
-			Source string `json:"source"`
-			Cover  string `json:"cover"`
-		} `json:"playlist"`
-		Tracks []map[string]any `json:"tracks"`
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil, err
-	}
-
-	offSet := a.offlineIDSet()
-	tracks := make([]Track, 0, len(payload.Tracks))
-	for _, raw := range payload.Tracks {
-		if t, ok := a.mapRawTrack(raw, offSet); ok {
-			tracks = append(tracks, t)
-		}
-	}
-
-	return &PlaylistDetail{
-		Playlist: Playlist{
-			ID:         payload.Playlist.ID,
-			Name:       payload.Playlist.Name,
-			Source:     payload.Playlist.Source,
-			Cover:      resolveAbsoluteURL(a.GetServerURL(), payload.Playlist.Cover),
-			TrackCount: len(tracks),
-		},
-		Tracks: tracks,
-	}, nil
-}
-
-func (a *App) AddTrackToPlaylist(playlistID int64, track Track) error {
-	baseURL := a.GetServerURL()
-	cover := track.RawCover
-	if cover == "" {
-		cover = track.Thumbnail
-	}
-	streamRel := toRelativeStreamPath(baseURL, track.StreamURL)
-	if streamRel == "" && track.ID != "" {
-		streamRel = "/api/stream/yt/" + url.PathEscape(track.ID)
-	}
-	source := track.Source
-	if source == "" {
-		source = "youtube"
-	}
-	quality := track.Quality
-	if quality == "" {
-		quality = "YOUTUBE"
-	}
-
-	payload := map[string]any{
-		"id":         track.ID,
-		"source":     source,
-		"title":      track.Title,
-		"artist":     track.Artist,
-		"album":      track.Album,
-		"duration":   track.Duration,
-		"quality":    quality,
-		"hires":      track.Hires,
-		"cover":      cover,
-		"stream_url": streamRel,
-	}
-	_, err := a.apiRequest(http.MethodPost, fmt.Sprintf("/api/playlists/%d/tracks", playlistID), payload)
-	return err
-}
-
-func (a *App) RemoveTrackFromPlaylist(playlistID, rowID int64) error {
-	_, err := a.apiRequest(http.MethodDelete, fmt.Sprintf("/api/playlists/%d/tracks/%d", playlistID, rowID), nil)
-	return err
-}
-
-func (a *App) ImportPlaylist(playlistURL, customName string) (*ImportResult, error) {
-	playlistURL = strings.TrimSpace(playlistURL)
-	if playlistURL == "" {
-		return nil, errors.New("cole o link da playlist do Spotify ou YouTube Music")
-	}
-	data, err := a.apiRequest(http.MethodPost, "/api/playlists/import", map[string]string{
-		"url":  playlistURL,
-		"name": strings.TrimSpace(customName),
-	})
-	if err != nil {
-		return nil, err
-	}
-	var res ImportResult
-	if err := json.Unmarshal(data, &res); err != nil {
-		return nil, err
-	}
-	_ = a.LinkPlaylistSync(res.ID, playlistURL)
-	return &res, nil
-}
-
-func (a *App) RefreshPlaylistCovers(playlistID int64) ([]Track, error) {
-	data, err := a.apiRequest(http.MethodPost, fmt.Sprintf("/api/playlists/%d/refresh-covers", playlistID), nil)
-	if err != nil {
-		return nil, err
-	}
-	var payload struct {
-		Tracks []map[string]any `json:"tracks"`
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil, err
-	}
-	offSet := a.offlineIDSet()
-	tracks := make([]Track, 0, len(payload.Tracks))
-	for _, raw := range payload.Tracks {
-		if t, ok := a.mapRawTrack(raw, offSet); ok {
-			tracks = append(tracks, t)
-		}
-	}
-	return tracks, nil
 }
 
 // --- Downloads & Biblioteca Offline ---
@@ -1273,6 +1099,16 @@ func (a *App) DownloadTrack(track Track) (*Track, error) {
 
 	baseURL := a.GetServerURL()
 	streamRel := toRelativeStreamPath(baseURL, track.StreamURL)
+	if strings.HasPrefix(streamRel, chafyLazyPrefix) {
+		if resolvedID, resolvedStream, rErr := a.resolveLazyStream(streamRel); rErr == nil {
+			if resolvedID != "" && track.ID == "" {
+				track.ID = resolvedID
+			}
+			streamRel = resolvedStream
+		} else {
+			streamRel = ""
+		}
+	}
 	endpoint := fmt.Sprintf(
 		"%s/api/download?title=%s&artist=%s&stream_url=%s",
 		baseURL,
@@ -1427,144 +1263,4 @@ func (a *App) CheckJam(code string) (*JamInfo, error) {
 		return nil, err
 	}
 	return &info, nil
-}
-
-// --- Sync grátis de Playlists & Descobertas do Chafy ---
-
-func (a *App) LinkPlaylistSync(playlistID int64, sourceURL string) error {
-	sourceURL = strings.TrimSpace(sourceURL)
-	if sourceURL == "" {
-		return errors.New("cole o link da playlist do Spotify ou YouTube")
-	}
-	_, err := a.apiRequest(http.MethodPost, fmt.Sprintf("/api/playlists/%d/link-sync", playlistID), map[string]string{
-		"url": sourceURL,
-	})
-	return err
-}
-
-func (a *App) GetPlaylistSyncInfo(playlistID int64) (*SyncInfo, error) {
-	data, err := a.apiRequest(http.MethodGet, fmt.Sprintf("/api/playlists/%d/sync-info", playlistID), nil)
-	if err != nil {
-		return &SyncInfo{}, err
-	}
-	var info SyncInfo
-	if err := json.Unmarshal(data, &info); err != nil {
-		return &SyncInfo{}, err
-	}
-	return &info, nil
-}
-
-func (a *App) SyncPlaylist(playlistID int64) (*SyncResult, error) {
-	data, err := a.apiRequest(http.MethodPost, fmt.Sprintf("/api/playlists/%d/sync", playlistID), nil)
-	if err != nil {
-		return nil, err
-	}
-	var payload struct {
-		Added  int              `json:"added"`
-		Total  int              `json:"total"`
-		Tracks []map[string]any `json:"tracks"`
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil, err
-	}
-	offSet := a.offlineIDSet()
-	tracks := make([]Track, 0, len(payload.Tracks))
-	for _, raw := range payload.Tracks {
-		if t, ok := a.mapRawTrack(raw, offSet); ok {
-			tracks = append(tracks, t)
-		}
-	}
-	return &SyncResult{
-		Added:  payload.Added,
-		Total:  payload.Total,
-		Tracks: tracks,
-	}, nil
-}
-
-func (a *App) SyncAllPlaylists() (*SyncAllResult, error) {
-	data, err := a.apiRequest(http.MethodPost, "/api/playlists/sync-all", nil)
-	if err != nil {
-		return nil, err
-	}
-	var res SyncAllResult
-	if err := json.Unmarshal(data, &res); err != nil {
-		return nil, err
-	}
-	return &res, nil
-}
-
-func (a *App) RecordPlay(track Track) error {
-	if track.ID == "" || track.Title == "" {
-		return nil
-	}
-	cover := track.RawCover
-	if cover == "" {
-		cover = track.Thumbnail
-	}
-	streamRel := toRelativeStreamPath(a.GetServerURL(), track.StreamURL)
-	payload := map[string]any{
-		"id":         track.ID,
-		"title":      track.Title,
-		"artist":     track.Artist,
-		"album":      track.Album,
-		"duration":   track.Duration,
-		"cover":      cover,
-		"source":     track.Source,
-		"quality":    track.Quality,
-		"stream_url": streamRel,
-	}
-	_, err := a.apiRequest(http.MethodPost, "/api/history/play", payload)
-	return err
-}
-
-func (a *App) GetRecentHistory() ([]Track, error) {
-	data, err := a.apiRequest(http.MethodGet, "/api/history/recent", nil)
-	if err != nil {
-		return []Track{}, err
-	}
-	var payload struct {
-		Tracks []map[string]any `json:"tracks"`
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return []Track{}, err
-	}
-	offSet := a.offlineIDSet()
-	tracks := make([]Track, 0, len(payload.Tracks))
-	for _, raw := range payload.Tracks {
-		if t, ok := a.mapRawTrack(raw, offSet); ok {
-			tracks = append(tracks, t)
-		}
-	}
-	return tracks, nil
-}
-
-func (a *App) GetDiscover(refresh bool) (*DiscoverResponse, error) {
-	path := "/api/discover"
-	if refresh {
-		path = "/api/discover?refresh=true"
-	}
-	data, err := a.apiRequest(http.MethodGet, path, nil)
-	if err != nil {
-		return nil, err
-	}
-	var payload struct {
-		Tracks      []map[string]any `json:"tracks"`
-		GeneratedAt int64            `json:"generated_at"`
-		BasedOn     []string         `json:"based_on"`
-	}
-	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil, err
-	}
-	offSet := a.offlineIDSet()
-	tracks := make([]Track, 0, len(payload.Tracks))
-	for _, raw := range payload.Tracks {
-		if t, ok := a.mapRawTrack(raw, offSet); ok {
-			tracks = append(tracks, t)
-		}
-	}
-	return &DiscoverResponse{
-		Tracks:      tracks,
-		GeneratedAt: payload.GeneratedAt,
-		BasedOn:     payload.BasedOn,
-	}, nil
 }

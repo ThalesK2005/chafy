@@ -1,0 +1,4 @@
+# Faz o GitHub Linguist reconhecer Go como linguagem principal do repositório
+frontend/wailsjs/** linguist-generated=true
+frontend/** linguist-vendored
+build/** linguist-vendored

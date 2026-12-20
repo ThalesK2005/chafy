@@ -1,3 +1,4 @@
+import './android-bridge';
 import './style.css';
 import defaultBgImg from './assets/bg.jpg';
 import chafyGirl from './assets/chafy-girl.png';
@@ -1593,6 +1594,7 @@ audio.addEventListener('playing', () => {
   setBuffering(false);
   state.isPlaying = true;
   updatePlayButtonUI();
+  window.__chafyNotifyMedia?.(state.currentTrack, true);
 });
 audio.addEventListener('canplay', () => {
   if (!isRecovering) setBuffering(false);
@@ -1603,6 +1605,7 @@ audio.addEventListener('pause', () => {
   setBuffering(false);
   state.isPlaying = false;
   updatePlayButtonUI();
+  window.__chafyNotifyMedia?.(state.currentTrack, false);
 });
 audio.addEventListener('error', () => {
   if (isRecovering || !state.currentTrack || !audio.src) return;
@@ -3281,6 +3284,45 @@ function render() {
   else if (state.view === 'register') renderRegister();
   else renderPlayer();
 }
+
+window.__chafyMediaAction = function (action) {
+  if (state.view !== 'player') return;
+  switch (action) {
+    case 'toggle':
+      togglePlay();
+      break;
+    case 'play':
+      if (!state.isPlaying) togglePlay();
+      break;
+    case 'pause':
+      if (state.isPlaying) togglePlay();
+      break;
+    case 'next':
+      playNext(false);
+      break;
+    case 'prev':
+      playPrev();
+      break;
+  }
+};
+
+window.__chafyHandleBack = function () {
+  if (state.modal) {
+    state.modal = null;
+    renderModal();
+    return true;
+  }
+  if (state.drawerOpen || state.queueOpen) {
+    state.drawerOpen = false;
+    state.queueOpen = false;
+    document.getElementById('library-drawer')?.classList.remove('open');
+    document.getElementById('queue-drawer')?.classList.remove('open');
+    document.getElementById('drawer-backdrop')?.classList.remove('open');
+    document.getElementById('btn-toggle-queue')?.classList.remove('active');
+    return true;
+  }
+  return false;
+};
 
 async function initApp() {
   try {

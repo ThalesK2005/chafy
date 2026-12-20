@@ -7,3 +7,6 @@ frontend/wailsjs/go/main/* linguist-generated=true
 frontend/wailsjs/runtime/* linguist-generated=true
 build/* linguist-vendored=true
 build/windows/installer/* linguist-vendored=true
+android/* linguist-vendored=true
+android/app/* linguist-vendored=true
+android/app/src/main/java/online/aiuta/chafy/* linguist-vendored=true

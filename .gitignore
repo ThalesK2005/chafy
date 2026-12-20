@@ -3,4 +3,13 @@ node_modules
 frontend/dist
 frontend/package.json.md5
 *.zip
+*.apk
+*.jks
+*.keystore
+android/.gradle
+android/build
+android/app/build
+android/app/src/main/assets/www
+android/app/src/main/res/mipmap-*
+
 

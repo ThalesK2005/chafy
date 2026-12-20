@@ -1,0 +1,139 @@
+name: Build Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Tag da Release para anexar o APK (ex: v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          rm -rf ../android/app/src/main/assets/www
+          mkdir -p ../android/app/src/main/assets/www
+          cp -r dist/* ../android/app/src/main/assets/www/
+
+      - name: Generate Android launcher icons
+        run: |
+          python3 -c "import PIL" 2>/dev/null || pip3 install --quiet pillow
+          python3 - <<'EOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          src = Image.open("build/appicon.png").convert("RGBA")
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          for folder, sz in sizes.items():
+              out_dir = os.path.join("android/app/src/main/res", folder)
+              os.makedirs(out_dir, exist_ok=True)
+              resized = src.resize((sz, sz), Image.Resampling.LANCZOS)
+              resized.save(os.path.join(out_dir, "ic_launcher.png"), "PNG")
+
+              mask = Image.new("L", (sz, sz), 0)
+              draw = ImageDraw.Draw(mask)
+              draw.ellipse((0, 0, sz - 1, sz - 1), fill=255)
+              rounded = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+              rounded.paste(resized, (0, 0), mask)
+              rounded.save(os.path.join(out_dir, "ic_launcher_round.png"), "PNG")
+          print("Generated Android mipmap icons successfully.")
+          EOF
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Prepare release signing keystore
+        run: |
+          KS_PATH="${RUNNER_TEMP}/chafy-release.jks"
+          keytool -genkeypair -v \
+            -keystore "$KS_PATH" \
+            -storepass chafy2026 \
+            -alias chafy \
+            -keypass chafy2026 \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Chafy, OU=App, O=Chafy, L=BR, ST=SP, C=BR"
+          echo "CHAFY_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+          echo "CHAFY_KEYSTORE_PASS=chafy2026" >> "$GITHUB_ENV"
+          echo "CHAFY_KEY_ALIAS=chafy" >> "$GITHUB_ENV"
+          echo "CHAFY_KEY_PASS=chafy2026" >> "$GITHUB_ENV"
+
+      - name: Build Android Release APK
+        working-directory: android
+        run: gradle assembleRelease --no-daemon
+
+      - name: Package APK and SHA-256
+        id: pkg
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          if [ -z "$TAG" ] && [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          if [ -z "$TAG" ]; then
+            TAG="v1.0.0"
+          fi
+          APK_NAME="Chafy-${TAG}-android.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
+          SHA256=$(sha256sum "${APK_NAME}" | awk '{print toupper($1)}')
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          ls -lh "${APK_NAME}"
+          echo "SHA256: ${SHA256}"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.apk_name }}
+          path: ${{ steps.pkg.outputs.apk_name }}
+
+      - name: Attach APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.pkg.outputs.tag }}"
+          APK="${{ steps.pkg.outputs.apk_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+            echo "Uploaded $APK to release $TAG"
+          else
+            echo "Release $TAG not found; skipping release upload."
+          fi

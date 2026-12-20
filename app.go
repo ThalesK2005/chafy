@@ -43,6 +43,7 @@ type AppConfig struct {
 	ServerURL           string     `json:"server_url"`
 	SettingsInitialized bool       `json:"settings_initialized"`
 	Settings            UISettings `json:"settings"`
+	SessionUserID       int64      `json:"session_user_id,omitempty"`
 }
 
 type App struct {
@@ -53,6 +54,7 @@ type App struct {
 	streamClient   *http.Client
 	serverURL      string
 	settings       UISettings
+	sessionUserID  int64
 	cfgMu          sync.RWMutex
 	localPort      int
 }
@@ -255,6 +257,7 @@ func (a *App) persistConfigLocked() error {
 		ServerURL:           a.serverURL,
 		SettingsInitialized: true,
 		Settings:            a.settings,
+		SessionUserID:       a.sessionUserID,
 	}
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
@@ -285,6 +288,7 @@ func (a *App) loadConfig() {
 	if clean, err := normalizeServerURL(cfg.ServerURL); err == nil {
 		a.serverURL = clean
 	}
+	a.sessionUserID = cfg.SessionUserID
 	if cfg.SettingsInitialized {
 		if cfg.Settings.CustomAccent == "" {
 			cfg.Settings.CustomAccent = "#b7d7f7"
@@ -897,6 +901,7 @@ func (a *App) Register(username, email, password string) (*User, error) {
 	}
 
 	id, _ := res.LastInsertId()
+	a.setSessionUserID(id)
 	return &User{ID: id, Username: cleanUser, Email: email}, nil
 }
 
@@ -927,7 +932,43 @@ func (a *App) Login(identifier, password string) (*User, error) {
 		return nil, errors.New("senha incorreta")
 	}
 
+	a.setSessionUserID(id)
 	return &User{ID: id, Username: username, Email: email}, nil
+}
+
+func (a *App) setSessionUserID(id int64) {
+	a.cfgMu.Lock()
+	a.sessionUserID = id
+	_ = a.persistConfigLocked()
+	a.cfgMu.Unlock()
+}
+
+func (a *App) GetSavedSession() *User {
+	if a.db == nil {
+		return nil
+	}
+	a.cfgMu.RLock()
+	uid := a.sessionUserID
+	a.cfgMu.RUnlock()
+	if uid <= 0 {
+		return nil
+	}
+
+	var id int64
+	var username, email string
+	err := a.db.QueryRow(
+		`SELECT id, COALESCE(username, ''), email FROM users WHERE id = ?`,
+		uid,
+	).Scan(&id, &username, &email)
+	if err != nil {
+		return nil
+	}
+	return &User{ID: id, Username: username, Email: email}
+}
+
+func (a *App) Logout() error {
+	a.setSessionUserID(0)
+	return nil
 }
 
 func (a *App) UpdateUsername(userID int64, username string) (*User, error) {

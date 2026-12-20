@@ -241,6 +241,21 @@ class ChafyDatabase(context: Context) : SQLiteOpenHelper(context, "chafy.db", nu
         }
     }
 
+    fun getUserById(userID: Long): JSONObject? {
+        if (userID <= 0L) return null
+        readableDatabase.rawQuery(
+            "SELECT id, COALESCE(username, ''), email FROM users WHERE id = ?",
+            arrayOf(userID.toString())
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return JSONObject().apply {
+                put("id", c.getLong(0))
+                put("username", c.getString(1) ?: "")
+                put("email", c.getString(2) ?: "")
+            }
+        }
+    }
+
     fun offlineIdSet(): Set<String> {
         val set = HashSet<String>()
         readableDatabase.rawQuery("SELECT track_id FROM offline_tracks", null).use { c ->

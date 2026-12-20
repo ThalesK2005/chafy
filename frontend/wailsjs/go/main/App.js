@@ -54,6 +54,10 @@ export function GetRecentHistory() {
   return window['go']['main']['App']['GetRecentHistory']();
 }
 
+export function GetSavedSession() {
+  return window['go']['main']['App']['GetSavedSession']();
+}
+
 export function GetServerURL() {
   return window['go']['main']['App']['GetServerURL']();
 }
@@ -88,6 +92,10 @@ export function ListPlaylists() {
 
 export function Login(arg1, arg2) {
   return window['go']['main']['App']['Login'](arg1, arg2);
+}
+
+export function Logout() {
+  return window['go']['main']['App']['Logout']();
 }
 
 export function PickWallpaper() {

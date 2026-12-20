@@ -47,6 +47,9 @@ class ChafyBackend(
     @Volatile
     private var serverUrl: String = DEFAULT_SERVER_URL
 
+    @Volatile
+    private var sessionUserId: Long = 0L
+
     private var settings: JSONObject = defaultSettings()
 
     init {
@@ -76,6 +79,7 @@ class ChafyBackend(
             if (srv.startsWith("http://") || srv.startsWith("https://")) {
                 serverUrl = srv
             }
+            sessionUserId = cfg.optLong("session_user_id", 0L)
             val s = cfg.optJSONObject("settings")
             if (s != null) {
                 val merged = defaultSettings()
@@ -97,6 +101,7 @@ class ChafyBackend(
                 put("server_url", serverUrl)
                 put("settings_initialized", true)
                 put("settings", settings)
+                if (sessionUserId > 0L) put("session_user_id", sessionUserId)
             }
             configFile.writeText(cfg.toString(2), Charsets.UTF_8)
         } catch (_: Exception) {
@@ -183,12 +188,38 @@ class ChafyBackend(
         }
     }
 
+    @Synchronized
+    private fun setSessionUserId(id: Long) {
+        sessionUserId = id
+        persistConfig()
+    }
+
+    fun getSavedSession(): JSONObject? {
+        val uid = sessionUserId
+        if (uid <= 0L) return null
+        return db.getUserById(uid)
+    }
+
+    fun logout() {
+        setSessionUserId(0L)
+    }
+
     // --- Dispatch RPC do WebView ---
 
     suspend fun dispatch(method: String, args: JSONArray): Any? {
         return when (method) {
-            "Register" -> db.register(args.optString(0), args.optString(1), args.optString(2))
-            "Login" -> db.login(args.optString(0), args.optString(1))
+            "Register" -> {
+                val u = db.register(args.optString(0), args.optString(1), args.optString(2))
+                setSessionUserId(u.optLong("id", 0L))
+                u
+            }
+            "Login" -> {
+                val u = db.login(args.optString(0), args.optString(1))
+                setSessionUserId(u.optLong("id", 0L))
+                u
+            }
+            "GetSavedSession" -> getSavedSession()
+            "Logout" -> { logout(); null }
             "UpdateUsername" -> db.updateUsername(args.optLong(0), args.optString(1))
 
             "GetServerURL" -> getServerURL()

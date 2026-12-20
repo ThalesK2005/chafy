@@ -7,6 +7,8 @@ import loadingGif from './assets/loading.gif';
 import {
   Login,
   Register,
+  Logout,
+  GetSavedSession,
   UpdateUsername,
   SearchMusic,
   GetStreamURL,
@@ -3264,6 +3266,7 @@ function renderPlayer() {
   };
 
   document.getElementById('btn-logout').onclick = () => {
+    Logout().catch(() => {});
     leaveJam(true);
     clearStallWatchdog();
     stopVisualizerLoop();
@@ -3325,20 +3328,38 @@ window.__chafyHandleBack = function () {
 };
 
 async function initApp() {
+  let needsUsernameModal = false;
   try {
-    const [settings, wpURL, proxyBase, srvURL] = await Promise.all([
+    const [settings, wpURL, proxyBase, srvURL, savedUser] = await Promise.all([
       GetSettings(),
       GetWallpaperURL(),
       GetImageProxyBase(),
       GetServerURL(),
+      GetSavedSession().catch(() => null),
     ]);
     if (settings) state.settings = { ...state.settings, ...settings };
     state.customWallpaperURL = wpURL || '';
     state.imgProxyBase = proxyBase || '';
     state.serverURL = srvURL || state.serverURL;
+
+    if (savedUser && savedUser.id) {
+      state.userId = savedUser.id;
+      state.isAuthenticated = true;
+      state.view = 'player';
+      if (savedUser.username) {
+        state.user = savedUser.username;
+      } else {
+        state.user = 'Usuário';
+        needsUsernameModal = true;
+      }
+    }
   } catch {}
   applyVisualSettings();
   render();
+  if (needsUsernameModal) {
+    state.modal = { type: 'set_username', forced: true };
+    renderModal();
+  }
 }
 
 initApp();

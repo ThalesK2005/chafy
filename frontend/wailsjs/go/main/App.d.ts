@@ -28,6 +28,8 @@ export function GetPlaylistSyncInfo(arg1:number):Promise<main.SyncInfo>;
 
 export function GetRecentHistory():Promise<Array<main.Track>>;
 
+export function GetSavedSession():Promise<main.User>;
+
 export function GetServerURL():Promise<string>;
 
 export function GetSettings():Promise<main.UISettings>;
@@ -45,6 +47,8 @@ export function ListOfflineTracks():Promise<Array<main.Track>>;
 export function ListPlaylists():Promise<Array<main.Playlist>>;
 
 export function Login(arg1:string,arg2:string):Promise<main.User>;
+
+export function Logout():Promise<void>;
 
 export function PickWallpaper():Promise<string>;
 

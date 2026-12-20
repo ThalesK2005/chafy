@@ -1,4 +1,9 @@
 # Faz o GitHub Linguist reconhecer Go como linguagem principal do repositório
-frontend/wailsjs/** linguist-generated=true
-frontend/** linguist-vendored
-build/** linguist-vendored
+frontend/* linguist-vendored=true
+frontend/src/* linguist-vendored=true
+frontend/wailsjs/* linguist-generated=true
+frontend/wailsjs/go/* linguist-generated=true
+frontend/wailsjs/go/main/* linguist-generated=true
+frontend/wailsjs/runtime/* linguist-generated=true
+build/* linguist-vendored=true
+build/windows/installer/* linguist-vendored=true

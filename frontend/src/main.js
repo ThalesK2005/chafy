@@ -98,6 +98,7 @@ const state = {
   currentIndex: -1,
   volume: 80,
   downloadingIds: new Set(),
+  playlistDownload: null, // { playlistId, done, total, failed, cancelRequested }
   lyricsKey: '',
   lyricsSynced: [],
   lyricsPlain: '',
@@ -1812,6 +1813,93 @@ async function handleDownloadTrack(track) {
   }
 }
 
+async function handleDownloadPlaylist(pl, tracks) {
+  if (!pl || !Array.isArray(tracks) || tracks.length === 0) {
+    return showToast('Playlist vazia.');
+  }
+
+  // Se já estiver baixando essa playlist, o clique solicita cancelamento
+  if (state.playlistDownload && state.playlistDownload.playlistId === pl.id) {
+    state.playlistDownload.cancelRequested = true;
+    showToast('Cancelando downloads restantes...');
+    renderDrawerBody();
+    return;
+  }
+
+  if (state.playlistDownload) {
+    return showToast('Já existe um download de playlist em andamento.');
+  }
+
+  const pending = tracks.filter((t) => t && !t.offline && !state.downloadingIds.has(t.id));
+  if (pending.length === 0) {
+    return showToast('Todas as músicas desta playlist já estão disponíveis offline!');
+  }
+
+  const job = {
+    playlistId: pl.id,
+    done: 0,
+    total: pending.length,
+    failed: 0,
+    cancelRequested: false,
+  };
+  state.playlistDownload = job;
+  setBuffering(true, `baixando playlist 0/${job.total}`);
+  renderDrawerBody();
+
+  let cursor = 0;
+  const concurrency = 2;
+
+  async function worker() {
+    while (true) {
+      if (job.cancelRequested) break;
+      const idx = cursor++;
+      if (idx >= pending.length) break;
+      const track = pending[idx];
+      if (!track || track.offline) continue;
+
+      state.downloadingIds.add(track.id);
+      renderDrawerBody();
+      try {
+        const res = await DownloadTrack(track);
+        if (res && res.id) track.id = res.id;
+        track.offline = true;
+        if (state.currentTrack && (state.currentTrack.id === track.id || (track.rowId && state.currentTrack.rowId === track.rowId))) {
+          state.currentTrack.offline = true;
+        }
+      } catch {
+        job.failed++;
+      } finally {
+        state.downloadingIds.delete(track.id);
+        job.done++;
+        setBuffering(true, `baixando playlist ${job.done}/${job.total}`);
+        updateStageMetaUI();
+        renderDrawerBody();
+      }
+    }
+  }
+
+  try {
+    await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, () => worker()));
+    try {
+      state.offlineTracks = (await ListOfflineTracks()) || [];
+    } catch {}
+
+    const okCount = job.done - job.failed;
+    if (job.cancelRequested) {
+      showToast(`Download cancelado (${okCount}/${job.total} faixas baixadas).`);
+    } else if (job.failed > 0) {
+      showToast(`${okCount}/${job.total} faixas baixadas (${job.failed} falharam).`);
+    } else {
+      showToast(`Playlist baixada para Offline! (${okCount} faixas)`);
+    }
+  } finally {
+    state.playlistDownload = null;
+    setBuffering(false);
+    updateStageMetaUI();
+    renderDrawerBody();
+  }
+}
+
 async function openAddToPlaylistModal(track) {
   if (!track) return showToast('Nenhuma música selecionada.');
   try {
@@ -2538,25 +2626,43 @@ function renderDrawerBody() {
   if (state.tab === 'playlist_detail' && state.activePlaylist) {
     const pl = state.activePlaylist;
     const isLinked = Boolean(state.activePlaylistSync?.linked);
+    const totalTracks = state.activePlaylistTracks.length;
+    const offlineCount = state.activePlaylistTracks.filter((t) => t.offline).length;
+    const allOffline = totalTracks > 0 && offlineCount === totalTracks;
+    const isDownloadingThis = state.playlistDownload?.playlistId === pl.id;
+    const dlBtnLabel = isDownloadingThis
+      ? (state.playlistDownload.cancelRequested
+          ? 'Cancelando...'
+          : `Baixando ${state.playlistDownload.done}/${state.playlistDownload.total} · Parar`)
+      : (allOffline ? '✓ Offline' : '↓ Baixar tudo');
+
     container.innerHTML = `
       <div class="section-bar">
         <button class="aura-btn" id="btn-back-pl">← Voltar</button>
         <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          ${totalTracks > 0 ? `<button class="aura-btn ${isDownloadingThis ? 'danger' : (allOffline ? '' : 'primary')}" id="btn-dl-all-pl" ${allOffline && !isDownloadingThis ? 'disabled' : ''}>${dlBtnLabel}</button>` : ''}
           <button class="aura-btn primary" id="btn-sync-pl">${isLinked ? 'Sincronizar' : 'Vincular Sync'}</button>
           <button class="aura-btn" id="btn-refresh-covers">Capas</button>
           <button class="aura-btn danger" id="btn-del-pl">Excluir</button>
         </div>
       </div>
-      <div style="font-family:var(--font-serif); font-size:22px; color:#fff; margin:4px 0 12px;">
-        ${escapeHTML(pl.name)}
+      <div style="display:flex; align-items:baseline; justify-content:space-between; gap:8px; margin:4px 0 12px;">
+        <div style="font-family:var(--font-serif); font-size:22px; color:#fff; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+          ${escapeHTML(pl.name)}
+        </div>
+        ${totalTracks > 0 ? `<span style="font-family:var(--font-mono); font-size:11px; color:var(--text-secondary); flex-shrink:0;">${offlineCount}/${totalTracks} offline</span>` : ''}
       </div>
-      ${state.activePlaylistTracks.length === 0
+      ${totalTracks === 0
         ? `<div class="drawer-empty">Playlist vazia. Clique no + em qualquer faixa para adicionar.</div>`
         : renderTrackListHTML(state.activePlaylistTracks, 'playlist')
       }
     `;
 
     document.getElementById('btn-back-pl').onclick = () => openPlaylistsTab();
+    const dlAllBtn = document.getElementById('btn-dl-all-pl');
+    if (dlAllBtn) {
+      dlAllBtn.onclick = () => handleDownloadPlaylist(pl, state.activePlaylistTracks);
+    }
     document.getElementById('btn-sync-pl').onclick = () => {
       if (!state.activePlaylistSync?.linked) {
         state.modal = { type: 'link_sync', playlist: pl };
